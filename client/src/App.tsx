@@ -1,84 +1,120 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import ColorPickerList from "@components/ColorPickerList";
-import { API_BASE } from "@constants/api";
-import { hexToHsva } from "@uiw/color-convert";
+import { DEFAULT_COLOR } from "@constants/colors";
+import { solveMix, type MixResult } from "@/lib/api";
+import { getReadableTextColor } from "@/lib/color";
+
+type Status = "idle" | "loading" | "error";
 
 function App() {
-    const [inputs, setInputs] = useState<string[]>([]);
-    const [target, setTarget] = useState<string>("");
-    const [result, setResult] = useState<Object>();
+    const [inputs, setInputs] = useState<string[]>([DEFAULT_COLOR]);
+    const [target, setTarget] = useState<string>(DEFAULT_COLOR);
+    const [results, setResults] = useState<MixResult[]>([]);
+    const [status, setStatus] = useState<Status>("idle");
+    const [error, setError] = useState<string | null>(null);
+    const requestId = useRef(0);
+
+    const resetResult = () => {
+        requestId.current += 1;
+        setResults([]);
+        setStatus("idle");
+        setError(null);
+    };
+
+    const onInputsChange = (colors: string[]) => {
+        setInputs(colors);
+        resetResult();
+    };
+
+    const onTargetChange = (colors: string[]) => {
+        setTarget(colors[0] ?? DEFAULT_COLOR);
+        resetResult();
+    };
 
     const onSolveClick = async () => {
+        const currentRequest = ++requestId.current;
+        setStatus("loading");
+        setError(null);
+
         try {
-            const res = await fetch(`${API_BASE}/api/mix`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    target_hex: target,
-                    input_colors: inputs
-                })
-            });
-            if (!res.ok) {
-                throw new Error(`Response status: $(response.status)`);
-            }
-            const data = await res.json();
-            setResult(data);
-            console.log(data);
-        } catch (error) {
-            if (typeof error === "string") {
-                console.log(error.toUpperCase());
-            } else if (error instanceof Error) {
-                console.log(error.message);
-            }
+            const mix = await solveMix(target, inputs);
+            if (currentRequest !== requestId.current) return;
+
+            setResults(mix);
+            setStatus("idle");
+        } catch (caught) {
+            if (currentRequest !== requestId.current) return;
+
+            setError(
+                caught instanceof Error
+                    ? caught.message
+                    : "Something went wrong. Please try again."
+            );
+            setStatus("error");
         }
     };
 
+    const isLoading = status === "loading";
+
     return (
-        <div className="w-dvw h-dvh flex flex-col justify-center items-center gap-5">
+        <main className="flex min-h-dvh w-full flex-col items-center justify-center gap-6 p-6">
+            <h1 className="text-3xl font-bold">Watercolor Unmixer</h1>
+
             <ColorPickerList
-                label="Input Colors"
-                onColorsChange={(colors) => setInputs(colors)}
+                label="Input colors"
+                colors={inputs}
+                onChange={onInputsChange}
             />
+
             <ColorPickerList
                 label="Target"
-                onColorsChange={(colors) => setTarget(colors[0])}
+                colors={[target]}
+                onChange={onTargetChange}
                 isInput={false}
             />
-            <div
-                className="text-white font-medium rounded-lg text-2xl cursor-pointer px-5 py-2.5 me-2 mb-2 bg-blue-800 hover:bg-blue-700 focus:ring-blue-700 border-blue-70"
+
+            <button
+                type="button"
                 onClick={onSolveClick}
+                disabled={isLoading}
+                className="rounded-lg bg-blue-800 px-6 py-2.5 text-2xl font-medium text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400 disabled:cursor-not-allowed disabled:opacity-60"
             >
-                Solve
-            </div>
-            <div className="flex flex-col items-start gap-3">
-                {result &&
-                    Object.entries(result).map(([key, value]) => (
+                {isLoading ? "Solving…" : "Solve"}
+            </button>
+
+            {status === "error" && error && (
+                <p role="alert" className="max-w-md text-center text-lg text-red-400">
+                    {error}
+                </p>
+            )}
+
+            {results.length > 0 && (
+                <section
+                    aria-label="Mixing recipe"
+                    className="flex flex-col items-stretch gap-3"
+                >
+                    {results.map(({ hex, weight }, index) => (
                         <div
-                            key={key}
-                            className="flex justify-center items-center gap-5"
+                            key={`${hex}-${index}`}
+                            className="flex items-center justify-between gap-6"
                         >
                             <div
-                                className="w-fit h-full p-3 rounded-2xl flex justify-center items-center text-2xl"
-                                style={{ backgroundColor: key }}
+                                className="rounded-2xl px-4 py-3 text-2xl"
+                                style={{
+                                    backgroundColor: hex,
+                                    color: getReadableTextColor(hex)
+                                }}
                             >
-                                <p
-                                    style={{
-                                        color:
-                                            hexToHsva(key).v <= 50
-                                                ? "white"
-                                                : "black"
-                                    }}
-                                >
-                                    {key}
-                                </p>
+                                {hex.toUpperCase()}
                             </div>
-                            <div className="text-2xl">
-                                {Number((value * 100).toFixed(2))}%
+                            <div className="text-2xl tabular-nums">
+                                {(weight * 100).toFixed(2)}%
                             </div>
                         </div>
                     ))}
-            </div>
-        </div>
+                </section>
+            )}
+        </main>
     );
 }
 
