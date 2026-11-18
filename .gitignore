@@ -7,11 +7,18 @@ client/yarn-error.log*
 client/pnpm-debug.log*
 client/lerna-debug.log*
 
+# Python caches
+__pycache__/
+*.py[cod]
+
 client/node_modules
 client/dist
 client/dist-ssr
 client/*.local
-client/package-lock.json
+client/.env
+client/.env.*
+!client/.env.example
+# npm is the canonical package manager; this file is a local bun artifact.
 client/bun.lock
 
 # Editor directories and files
