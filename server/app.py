@@ -1,11 +1,19 @@
-from flask import Flask, jsonify, request
-from flask_cors import CORS
+import re
 
 import numpy as np
+from flask import Flask, jsonify, request
+from flask_cors import CORS
 from scipy.optimize import minimize
 
 app = Flask(__name__)
 cors = CORS(app, origins="*")
+
+HEX_COLOR = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+MAX_INPUT_COLORS = 12
+
+
+def is_hex_color(value):
+    return isinstance(value, str) and HEX_COLOR.fullmatch(value) is not None
 
 
 # --- Color Conversion Functions ---
@@ -14,6 +22,8 @@ cors = CORS(app, origins="*")
 def hex_to_rgb(hex_color):
     """Convert a hex color (e.g. '#FF00FF') to an RGB numpy array in range [0,1]."""
     hex_color = hex_color.lstrip("#")
+    if len(hex_color) == 3:
+        hex_color = "".join(channel * 2 for channel in hex_color)
     r, g, b = tuple(int(hex_color[i : i + 2], 16) for i in (0, 2, 4))
     return np.array([r, g, b]) / 255.0
 
@@ -94,9 +104,16 @@ def loss_function(weights, target_lab, color_palette):
 
 
 def find_best_mix(target_hex, input_colors):
-    """Find the optimal mixing ratios of input_colors to match the target_hex."""
-    target_rgb = hex_to_rgb(target_hex)
-    target_lab = rgb_to_lab(target_rgb)
+    """
+    Find the optimal mixing ratios of input_colors to match the target_hex.
+
+    Returns a list of (hex, weight) pairs in the same order as input_colors
+    so duplicate colors stay distinct, or None if no solution was found.
+    """
+    if len(input_colors) == 1:
+        return [(input_colors[0], 1.0)]
+
+    target_lab = rgb_to_lab(hex_to_rgb(target_hex))
     color_palette = np.array([hex_to_cmy(c) for c in input_colors])
 
     n = len(input_colors)
@@ -113,28 +130,66 @@ def find_best_mix(target_hex, input_colors):
         method="SLSQP",
     )
 
-    if result.success:
-        return dict(zip(input_colors, result.x))
-    else:
+    if not result.success:
         return None
+
+    weights = np.clip(result.x, 0, 1)
+    total = weights.sum()
+    if total <= 0:
+        return None
+
+    weights = weights / total
+    return [
+        (color, float(weight)) for color, weight in zip(input_colors, weights)
+    ]
 
 
 @app.route("/api/mix", methods=["POST"])
 def mix():
-    data = request.get_json()
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict):
+        return (
+            jsonify({"error": "Send a JSON object with target_hex and input_colors"}),
+            400,
+        )
+
     target_hex = data.get("target_hex")
     input_colors = data.get("input_colors")
-    if not target_hex or not input_colors:
+
+    if not is_hex_color(target_hex):
         return (
-            jsonify({"error": "Please provide target_hex and input_colors in JSON"}),
+            jsonify({"error": "target_hex must be a hex color such as #a1b2c3"}),
+            400,
+        )
+
+    if not isinstance(input_colors, list) or not 1 <= len(input_colors) <= MAX_INPUT_COLORS:
+        return (
+            jsonify(
+                {
+                    "error": f"input_colors must be a list of 1 to {MAX_INPUT_COLORS} colors"
+                }
+            ),
+            400,
+        )
+
+    if not all(is_hex_color(color) for color in input_colors):
+        return (
+            jsonify(
+                {
+                    "error": "Every entry in input_colors must be a hex color such as #a1b2c3"
+                }
+            ),
             400,
         )
 
     best_mix = find_best_mix(target_hex, input_colors)
-    if best_mix is not None:
-        return jsonify(best_mix)
-    else:
-        return jsonify({"error": "No optimal mix found"}), 500
+    if best_mix is None:
+        return jsonify({"error": "Could not find a mix for these colors"}), 422
+
+    return jsonify(
+        [{"hex": color, "weight": weight} for color, weight in best_mix]
+    )
 
 
 if __name__ == "__main__":
