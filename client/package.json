@@ -34,5 +34,8 @@
         "typescript-eslint": "^8.24.1",
         "vite": "^6.4.6",
         "vitest": "^5.1.1"
+    },
+    "overrides": {
+        "cross-spawn": "7.1.2"
     }
 }
